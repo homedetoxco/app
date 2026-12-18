@@ -192,7 +192,7 @@ a.btn{text-decoration:none}
 <script>window.HD_WEB={ms:'https://script.google.com/macros/s/AKfycbw3ucKMrjfMqNxxzV0O-3LIkO8FfZlYkcs2L1VEmgQPpdHgfu34StKYqIjv0NIrDwzkOg/exec'};</script>
 <script>
 'use strict';
-const CRM_VER='v19.1 · 18 nov 2026';   // ← versión visible en la app (barra lateral, Más y pantalla de clave)
+const CRM_VER='v19.2 · 18 dic 2026';   // ← versión visible en la app (barra lateral, Más y pantalla de clave)
 /* =================== CONSTANTES =================== */
 const KEY='homedetox_crm_v1';
 const STAGES=[
@@ -652,8 +652,7 @@ function recCard(c,s){return `<div class="card"><div class="row" style="align-it
  <div class="row" style="gap:6px">${c.phone?`<button class="btn wa sm" onclick="contactRecompra('${c.id}')">WhatsApp</button>`:`<button class="btn sm" style="border-color:#f59e0b;color:#92400e" onclick="contactForm('${c.id}')">+ Agregar celular</button>`}<button class="btn sm" onclick="oppForm(null,'${c.id}')">Oportunidad</button><button class="btn sm" title="Ocultar 30 días" onclick="snooze('${c.id}')">Posponer</button>
  <select class="inp" style="padding:4px;font-size:12px" onchange="if(this.value){addToCamp(this.value,['${c.id}']);this.value=''}"><option value="">+ Campaña</option>${DB.camps.map(cp=>`<option value="${cp.id}">${esc(cp.name)}</option>`).join('')}</select></div></div>`}
 function contactRecompra(id){const c=C(id);if(!c.phone)return toast('No tiene celular','err');if(!lawCheck(c,'recordatorio de recompra'))return;
- window.open(waUrl(c.phone,fillTpl(DB.settings.tplRecompra,c)),'_blank');c.lastMkt=nowISO();logAct(id,'WhatsApp','Recordatorio de recompra enviado');save();render();
- if(!$('modal').classList.contains('hidden'))openContact(id)}
+ window.open(waUrl(c.phone,fillTpl(DB.settings.tplRecompra,c)),'_blank');envPend({k:'rec',cid:id,ch:'WhatsApp',modal:!$('modal').classList.contains('hidden')})}   // v19.2: marca solo si confirmas que salió
 function snooze(id){const c=C(id);c.snooze=addDays(today(),30);save();render();toast('Oculto hasta el '+fd(c.snooze))}
 
 /* =================== VISTA: CAMPAÑAS =================== */
@@ -708,7 +707,21 @@ function removeMember(cpid,cid){const cp=CAMP(cpid);cp.members=cp.members.filter
 function contactCamp(cpid,cid){const cp=CAMP(cpid),c=C(cid),m=cp.members.find(m=>m.cid===cid);if(!lawCheck(c,'campaña '+cp.name))return;let ex={};if(cp.type==='meta'&&cp.metaYm)ex={mes:MES_N[+cp.metaYm.slice(5,7)-1]};if(cp.type==='aniv'){const a=anivMesDe(m);ex={mes:MES_N[a.mo],servicios:servPhrase([...new Set(anivServicios(cid,a.y,a.mo).flatMap(s=>s.cats||[]))])}}const txt=fillTpl(cp.tpl,c,ex);
  if(cp.channel==='Correo'){if(!c.email)return toast('No tiene correo','err');window.open('mailto:'+c.email+'?subject='+encodeURIComponent(cp.subject||cp.name)+'&body='+encodeURIComponent(txt))}
  else{if(!c.phone)return toast('No tiene celular','err');window.open(waUrl(c.phone,txt),'_blank')}
- if(m.status==='Pendiente')m.status='Contactado';m.lastContact=today();c.lastMkt=nowISO();logAct(cid,cp.channel,'Mensaje de campaña '+cp.name);save();render()}
+ envPend({k:'camp',cpid,cid,ch:cp.channel})}   // v19.2: marca solo si confirmas que salió
+/* v19.2: el contacto (Ley 2300, estado, actividad) cuenta solo cuando confirmas que el mensaje salió */
+function envPend(p){p.at=nowISO();p.day=today();const L=(DB.meta.envPend||[]).filter(x=>!(x.k===p.k&&x.cid===p.cid&&(x.cpid||'')===(p.cpid||'')));L.push(p);DB.meta.envPend=L;save();
+ setTimeout(()=>{if(document.visibilityState==='visible')envAsk()},1500)}
+function envAsk(){const L=DB.meta.envPend||[];if(!L.length||STALE||$('wlogin')||!DB.contacts.length)return;if(!$('modal').classList.contains('hidden')&&$('env_q'))return;const p=L[0],c=C(p.cid);if(!c){envDrop(p);save();return envAsk()}
+ const cp=p.k==='camp'?CAMP(p.cpid):null,que=cp?'el mensaje de la campaña '+esc(cp.name):'el recordatorio de recompra',por=p.ch==='Correo'?'el correo':'el WhatsApp';
+ openModal(`<h2 id="env_q">¿Se envió ${por}?</h2><p style="line-height:1.6">A <b>${esc(c.name)}</b>, ${que}.</p><p class="sm mut" style="line-height:1.5">Solo si dices Sí queda como contactado (cuenta para la Ley 2300). Si no salió, puedes volver a escribirle.</p>
+ <div class="row" style="gap:8px;margin-top:14px"><button class="btn pri" onclick="envResp(true)">Sí, se envió</button><button class="btn" onclick="envResp(false)">No se envió</button></div>`)}
+function envDrop(p){DB.meta.envPend=(DB.meta.envPend||[]).filter(x=>x!==p)}
+function envResp(ok){const L=DB.meta.envPend||[],p=L[0];if(!p){closeModal();return}envDrop(p);const c=C(p.cid);
+ if(ok&&c){const d=p.day||today();c.lastMkt=p.at;
+  if(p.k==='camp'){const cp=CAMP(p.cpid),m=cp&&cp.members.find(m=>m.cid===p.cid);if(m){if(m.status==='Pendiente')m.status='Contactado';m.lastContact=d}logAct(p.cid,p.ch,'Mensaje de campaña '+(cp?cp.name:''))}
+  else logAct(p.cid,'WhatsApp','Recordatorio de recompra enviado')}
+ save();closeModal();render();if(!ok)toast('No quedó marcado. Puedes volver a escribirle.');
+ if((DB.meta.envPend||[]).length)return setTimeout(envAsk,300);if(p.modal&&c)openContact(p.cid)}
 function campForm(id){const cp=id?CAMP(id):{name:'',code:'',channel:'WhatsApp',keyword:'',discount:0,start:today(),end:addDays(today(),30),goal:10,rule:{min:6,max:24},color:'#f59e0b',tpl:TPL_RECOMPRA};
  openModal(`<h2>${id?'Editar':'Nueva'} campaña</h2><div class="fg"><label class="f">Nombre<input id="k_n" value="${esc(cp.name)}"></label><label class="f">Código<input id="k_c" value="${esc(cp.code||'')}" placeholder="A, B, C…"></label>
  <label class="f">Canal<select id="k_ch">${['WhatsApp','Correo','Instagram','Llamada'].map(x=>`<option ${x===cp.channel?'selected':''}>${x}</option>`).join('')}</select></label><label class="f">Palabra clave<input id="k_k" value="${esc(cp.keyword||'')}"></label>
@@ -1186,6 +1199,7 @@ function msMergeAll(j){const live=r=>!String(r.Eliminado||'').trim();const pj=r=
  const cs=[];DB.camps.forEach(cp=>{const k='campaña:'+cp.id;if(g[k]){const nc=mk(g[k]);if(JSON.stringify(msRows().find(o=>o.id===k)?.json)!==JSON.stringify(g[k]))n++;cs.push(nc);delete g[k]}else if(gdel.has(k)){n++}else cs.push(cp)});
  Object.keys(g).filter(k=>k.startsWith('campaña:')).forEach(k=>{cs.push(mk(g[k]));n++});DB.camps=cs;
  const r=msMergeClients(j.c||[]);return n+r.n+r.u}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')setTimeout(envAsk,400)});   // v19.2
 async function msRefresh(silent){if(!msOn()||MS.busy||STALE)return false;if(!navigator.onLine){if(!silent)toast('Sin internet: no puedo leer la base maestra','err');return false}
  try{await msSend();if(msDiff().length){if(!silent)toast('Hay cambios sin guardar en la base maestra; intenta en un momento','err');return false}
   MS.busy=true;msStatus();const j=await msCall({action:'full'});MS.busy=false;
@@ -1303,7 +1317,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 {const vl=document.getElementById('verlbl');if(vl)vl.textContent='CRM '+CRM_VER.split(' · ')[0]+(window.HD_WEB?' · web':' · archivo PC')}
 load();MYREV=readRev();try{metaFijar()}catch(e){}{const lg=document.querySelector('.logo img');if(lg)$('mlogo').innerHTML=`<img src="${lg.src}" alt="Home Detox">`}
 if(WEB&&DB.settings.ms&&DB.settings.ms.url!==HD_WEB.ms)DB.settings.ms.url=HD_WEB.ms;
-render();anivAuto();if(WEB&&!msOn())webLoginShow();else if(msOn())setTimeout(()=>msRefresh(true).then(()=>anivAuto()),900);
+render();anivAuto();setTimeout(envAsk,1200);if(WEB&&!msOn())webLoginShow();else if(msOn())setTimeout(()=>msRefresh(true).then(()=>anivAuto()),900);
 MOBQ.addEventListener('change',()=>render());
 setTimeout(()=>{const n=DB.rems.filter(r=>!r.done&&r.date<=today()).length;if(n)toast('Tienes '+n+' recordatorio'+(n>1?'s':'')+' para hoy o vencidos')},600);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/crm/sw.js',{scope:'/crm/'}).catch(()=>{});
